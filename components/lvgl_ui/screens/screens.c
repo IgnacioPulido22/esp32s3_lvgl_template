@@ -1,29 +1,25 @@
 #include "screens.h"
-#include "scr_main.h"
-#include "ui.h"             /* Squareline export — screen object declarations */
+#include "scr_home.h"
+#include "scr_system.h"
+#include "scr_settings.h"
+#include "ui.h"
 #include "esp_log.h"
 
 static const char *TAG = "screens";
 
-/**
- * Screen registry.
- *
- * When you add a screen in Squareline Studio:
- *   1. Add its value to ui_screens_t in screens.h.
- *   2. Create scr_<name>.c/h in this directory.
- *   3. Add an entry below mapping the enum to the Squareline lv_obj_t* and
- *      your controller callbacks.
- *
- * The .screen_obj field must point to the extern lv_obj_t* variable that
- * Squareline declares in its generated header (e.g. &ui_Screen1).
- */
 static const screen_config_t screen_configs[SCREEN_MAX] = {
-    // [SCREEN_MAIN] = SCREEN_REGISTER("Main", ui_scrMain, main)
+    [SCREEN_HOME]     = SCREEN_REGISTER("Home",     ui_scrHome,     home),
+    [SCREEN_SYSTEM]   = SCREEN_REGISTER("System",   ui_scrSystem,   system),
+    [SCREEN_SETTINGS] = SCREEN_REGISTER("Settings", ui_scrSettings, settings),
 };
 
-static ui_screens_t s_active_screen = SCREEN_MAX; /* SCREEN_MAX = "unknown" */
+static ui_screens_t current_screen = SCREEN_HOME;
+static ui_screens_t next_screen    = SCREEN_HOME;
 
-/* ------------------------------------------------------------------ */
+ui_screens_t ui_screens_get_current(void)
+{
+    return current_screen;
+}
 
 void ui_screens_prepare(void)
 {
@@ -32,53 +28,35 @@ void ui_screens_prepare(void)
             screen_configs[i].prepare();
         }
     }
-}
-
-ui_screens_t ui_screens_get_current(void)
-{
-    lv_obj_t *active = lv_scr_act();
-    for (int i = 0; i < SCREEN_MAX; i++) {
-        if (screen_configs[i].screen_obj && *screen_configs[i].screen_obj == active) {
-            return (ui_screens_t)i;
-        }
-    }
-    return SCREEN_MAX;
-}
-
-void ui_screens_navigate(ui_screens_t screen)
-{
-    if (screen >= SCREEN_MAX) return;
-    const screen_config_t *cfg = &screen_configs[screen];
-    if (cfg->screen_obj && *cfg->screen_obj) {
-        lv_disp_load_scr(*cfg->screen_obj);
+    lv_scr_load(*screen_configs[SCREEN_HOME].screen);
+    if (screen_configs[SCREEN_HOME].init) {
+        screen_configs[SCREEN_HOME].init();
     }
 }
 
-void ui_screens_on_activity(void)
+void ui_screens_navigate(ui_screens_t target)
 {
-    lv_disp_trig_activity(lv_disp_get_default());
+    if (target >= SCREEN_MAX) return;
+    next_screen = target;
 }
 
 void ui_screens_step(void)
 {
-    ui_screens_t current = ui_screens_get_current();
-
-    /* Detect screen transition */
-    if (current != s_active_screen) {
-        if (s_active_screen < SCREEN_MAX && screen_configs[s_active_screen].uninit) {
-            screen_configs[s_active_screen].uninit();
+    if (next_screen != current_screen) {
+        if (screen_configs[current_screen].uninit) {
+            screen_configs[current_screen].uninit();
         }
-        if (current < SCREEN_MAX) {
-            ESP_LOGD(TAG, "→ %s", screen_configs[current].name);
-            if (screen_configs[current].init) {
-                screen_configs[current].init();
-            }
+        current_screen = next_screen;
+        lv_scr_load_anim(*screen_configs[current_screen].screen,
+                         LV_SCR_LOAD_ANIM_MOVE_LEFT, 300, 0, false);
+        if (screen_configs[current_screen].init) {
+            screen_configs[current_screen].init();
         }
-        s_active_screen = current;
+        ESP_LOGI(TAG, "navigated to: %s",
+                 screen_configs[current_screen].name);
     }
 
-    /* Drive active screen */
-    if (current < SCREEN_MAX && screen_configs[current].step) {
-        screen_configs[current].step();
+    if (screen_configs[current_screen].step) {
+        screen_configs[current_screen].step();
     }
 }
